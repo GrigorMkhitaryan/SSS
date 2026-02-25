@@ -1,0 +1,515 @@
+import React, { useState, useCallback, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Search, LogIn, MapPin, Users, Building, Filter, X, ChevronLeft, ChevronRight } from 'lucide-react';
+import { supabase } from '../lib/supabase';
+import EmployeeDetailsPanel from './EmployeeDetailsPanel';
+
+interface SearchResult {
+  id: string;
+  workstation_code: string;
+  building: string;
+  floor: string;
+  zone: string;
+  status: string;
+  assigned_user: string | null;
+  workstation_type: string | null;
+  room_number: string | null;
+  room_type: string | null;
+  employee_code_ref: string | null;
+  employee_id: string | null;
+  employee_name: string | null;
+  employee_code: string | null;
+  employee_position: string | null;
+  employee_department: string | null;
+  employee_company: string | null;
+}
+
+type FilterType = 'all' | 'employees' | 'workstations' | 'buildings';
+
+export default function PublicSearch() {
+  const navigate = useNavigate();
+  const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [results, setResults] = useState<SearchResult[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [hasSearched, setHasSearched] = useState(false);
+  const [activeFilter, setActiveFilter] = useState<FilterType>('all');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [selectedEmployee, setSelectedEmployee] = useState<string | null>(null);
+  const [error, setError] = useState('');
+
+  const itemsPerPage = 20;
+
+  const trackEvent = useCallback((eventName: string, metadata?: any) => {
+    try {
+      console.log('Analytics Event:', eventName, metadata);
+    } catch (err) {
+      console.error('Analytics error:', err);
+    }
+  }, []);
+
+  const handleSearch = useCallback(async (query: string, filter: FilterType) => {
+    if (!query.trim()) {
+      setResults([]);
+      setHasSearched(false);
+      return;
+    }
+
+    setLoading(true);
+    setHasSearched(true);
+    setError('');
+
+    try {
+      trackEvent('search_performed', { queryLength: query.length, filter });
+
+      let workstationsQuery = supabase
+        .from('workstations')
+        .select(`
+          id,
+          code,
+          building,
+          floor,
+          zone,
+          status,
+          assigned_user,
+          type,
+          room_number,
+          room_type,
+          employee_code
+        `);
+
+      const searchTerm = query.toLowerCase().trim();
+
+      if (filter === 'buildings') {
+        workstationsQuery = workstationsQuery.or(`building.ilike.%${searchTerm}%,floor.ilike.%${searchTerm}%,zone.ilike.%${searchTerm}%`);
+      } else if (filter === 'workstations') {
+        workstationsQuery = workstationsQuery.or(`code.ilike.%${searchTerm}%,room_number.ilike.%${searchTerm}%`);
+      } else if (filter === 'employees') {
+        workstationsQuery = workstationsQuery.or(`assigned_user.ilike.%${searchTerm}%,employee_code.ilike.%${searchTerm}%`);
+      } else {
+        workstationsQuery = workstationsQuery.or(`code.ilike.%${searchTerm}%,building.ilike.%${searchTerm}%,floor.ilike.%${searchTerm}%,zone.ilike.%${searchTerm}%,assigned_user.ilike.%${searchTerm}%,room_number.ilike.%${searchTerm}%,employee_code.ilike.%${searchTerm}%`);
+      }
+
+      const { data: workstations, error: wsError } = await workstationsQuery.limit(200);
+
+      if (wsError) throw wsError;
+
+      if (!workstations || workstations.length === 0) {
+        setResults([]);
+        return;
+      }
+
+      const employeeCodes = workstations
+        .map(ws => ws.employee_code)
+        .filter((code): code is string => code != null && code.trim() !== '');
+
+      let employees: any[] = [];
+      if (employeeCodes.length > 0) {
+        let employeesQuery = supabase
+          .from('employees')
+          .select('id, name, employee_code, position, department, company_name, status')
+          .in('employee_code', employeeCodes);
+
+        if (filter === 'employees' || filter === 'all') {
+          employeesQuery = employeesQuery.or(`name.ilike.%${searchTerm}%,employee_code.ilike.%${searchTerm}%`);
+        }
+
+        const { data: empData, error: empError } = await employeesQuery;
+        if (empError) throw empError;
+        employees = empData || [];
+      }
+
+      const employeeMap = new Map();
+      if (employees) {
+        employees.forEach(emp => {
+          if (emp.employee_code && emp.status === 'active') {
+            employeeMap.set(emp.employee_code, emp);
+          }
+        });
+      }
+
+      const combined: SearchResult[] = workstations.map(ws => {
+        const emp = ws.employee_code ? employeeMap.get(ws.employee_code) : null;
+
+        return {
+          id: ws.id,
+          workstation_code: ws.code,
+          building: ws.building,
+          floor: ws.floor,
+          zone: ws.zone,
+          status: ws.status,
+          assigned_user: ws.assigned_user,
+          workstation_type: ws.type,
+          room_number: ws.room_number,
+          room_type: ws.room_type,
+          employee_code_ref: ws.employee_code,
+          employee_id: emp?.id || null,
+          employee_name: emp?.name || null,
+          employee_code: emp?.employee_code || null,
+          employee_position: emp?.position || null,
+          employee_department: emp?.department || null,
+          employee_company: emp?.company_name || null,
+        };
+      });
+
+      setResults(combined);
+      setCurrentPage(1);
+    } catch (error: any) {
+      console.error('Search error:', error);
+      setError('Search temporarily unavailable. Please try again.');
+      setResults([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [trackEvent]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQuery(searchQuery);
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    if (debouncedQuery.trim()) {
+      handleSearch(debouncedQuery, activeFilter);
+    } else {
+      setResults([]);
+      setHasSearched(false);
+    }
+  }, [debouncedQuery, activeFilter, handleSearch]);
+
+  const handleKeyPress = useCallback((e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') {
+      handleSearch(searchQuery, activeFilter);
+    } else if (e.key === 'Escape') {
+      setSelectedEmployee(null);
+    }
+  }, [handleSearch, searchQuery, activeFilter]);
+
+  const handleRowClick = useCallback((result: SearchResult) => {
+    if (result.employee_id && result.employee_name) {
+      setSelectedEmployee(result.employee_id);
+      trackEvent('result_clicked', { type: 'employee' });
+      trackEvent('panel_opened');
+    }
+  }, [trackEvent]);
+
+  const paginatedResults = useMemo(() => {
+    const startIndex = (currentPage - 1) * itemsPerPage;
+    const endIndex = startIndex + itemsPerPage;
+    return results.slice(startIndex, endIndex);
+  }, [results, currentPage]);
+
+  const totalPages = Math.ceil(results.length / itemsPerPage);
+
+  const getStatusColor = (status: string) => {
+    switch (status?.toLowerCase()) {
+      case 'occupied':
+        return 'bg-red-100 text-red-800';
+      case 'vacant':
+        return 'bg-green-100 text-green-800';
+      case 'reserved':
+        return 'bg-yellow-100 text-yellow-800';
+      default:
+        return 'bg-gray-100 text-gray-800';
+    }
+  };
+
+  const filters: { id: FilterType; label: string; icon: React.ReactNode }[] = [
+    { id: 'all', label: 'All', icon: <Search className="w-4 h-4" /> },
+    { id: 'employees', label: 'Employees', icon: <Users className="w-4 h-4" /> },
+    { id: 'workstations', label: 'Workstations', icon: <MapPin className="w-4 h-4" /> },
+    { id: 'buildings', label: 'Buildings', icon: <Building className="w-4 h-4" /> },
+  ];
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100">
+      <nav className="bg-white shadow-sm border-b border-slate-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex justify-between items-center h-16">
+            <div className="flex items-center space-x-3">
+              <img
+                src="/digitain_icon_transparent.png"
+                alt="Logo"
+                className="h-10 w-10"
+              />
+              <span className="text-xl font-semibold text-slate-800">DG Space</span>
+            </div>
+            <button
+              onClick={() => navigate('/login')}
+              className="inline-flex items-center px-4 py-2 bg-slate-800 text-white rounded-lg hover:bg-slate-700 transition-colors duration-200"
+            >
+              <LogIn className="w-4 h-4 mr-2" />
+              Login
+            </button>
+          </div>
+        </div>
+      </nav>
+
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
+        <div className="text-center mb-12">
+          <h1 className="text-5xl font-bold text-slate-900 mb-4">
+            Find Your Workspace
+          </h1>
+          <p className="text-xl text-slate-600 max-w-2xl mx-auto">
+            Search for employees, workstations, rooms, or locations across all buildings
+          </p>
+        </div>
+
+        <div className="max-w-3xl mx-auto mb-8">
+          <div className="relative">
+            <Search className="absolute left-4 top-1/2 transform -translate-y-1/2 text-slate-400 w-6 h-6" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={handleKeyPress}
+              placeholder="Search by name, workstation, room, building, or floor..."
+              className="w-full pl-14 pr-4 py-4 text-lg border-2 border-slate-300 rounded-xl focus:outline-none focus:border-slate-500 transition-colors duration-200 shadow-sm"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-3 mt-4">
+            {filters.map((filter) => (
+              <button
+                key={filter.id}
+                onClick={() => setActiveFilter(filter.id)}
+                className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200 ${
+                  activeFilter === filter.id
+                    ? 'bg-slate-800 text-white shadow-md'
+                    : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+                }`}
+              >
+                {filter.icon}
+                <span>{filter.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {error && (
+          <div className="max-w-3xl mx-auto mb-6 p-4 bg-red-50 border border-red-200 rounded-lg">
+            <p className="text-red-800 text-center">{error}</p>
+          </div>
+        )}
+
+        {loading && (
+          <div className="text-center py-12">
+            <div className="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-slate-800"></div>
+            <p className="mt-4 text-slate-600">Searching...</p>
+          </div>
+        )}
+
+        {!loading && hasSearched && results.length === 0 && (
+          <div className="text-center py-12 bg-white rounded-xl shadow-sm">
+            <Search className="w-16 h-16 text-slate-300 mx-auto mb-4" />
+            <p className="text-xl text-slate-600">No matches found</p>
+            <p className="text-slate-500 mt-2">Try a different search term or filter</p>
+          </div>
+        )}
+
+        {!loading && paginatedResults.length > 0 && (
+          <>
+            <div className="bg-white rounded-xl shadow-sm overflow-hidden mb-6">
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full">
+                  <thead className="bg-slate-50 border-b border-slate-200">
+                    <tr>
+                      <th className="px-6 py-4 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">
+                        Location
+                      </th>
+                      <th className="px-6 py-4 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">
+                        Workstation
+                      </th>
+                      <th className="px-6 py-4 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">
+                        Room Details
+                      </th>
+                      <th className="px-6 py-4 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">
+                        Assigned Employees
+                      </th>
+                      <th className="px-6 py-4 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">
+                        Status
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {paginatedResults.map((result) => (
+                      <tr
+                        key={result.id}
+                        onClick={() => handleRowClick(result)}
+                        className={`hover:bg-slate-50 transition-colors duration-150 ${
+                          result.employee_id ? 'cursor-pointer' : ''
+                        }`}
+                      >
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <div className="flex items-center">
+                            <Building className="w-4 h-4 text-slate-400 mr-2 flex-shrink-0" />
+                            <div>
+                              <div className="text-sm font-medium text-slate-900">
+                                {result.building}
+                              </div>
+                              <div className="text-sm text-slate-500">
+                                Floor {result.floor} • Zone {result.zone}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <div className="text-sm font-medium text-slate-900">
+                            {result.workstation_code}
+                          </div>
+                          {result.workstation_type && (
+                            <div className="text-sm text-slate-500">
+                              {result.workstation_type}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-6 py-4">
+                          <div className="text-sm text-slate-900">
+                            {result.room_number || '-'}
+                          </div>
+                          {result.room_type && (
+                            <div className="text-sm text-slate-500">
+                              {result.room_type}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-6 py-4">
+                          {result.employee_name ? (
+                            <div>
+                              <div className="text-sm font-medium text-slate-900">
+                                {result.employee_name}
+                              </div>
+                              <div className="text-sm text-slate-500">
+                                {result.employee_position}
+                              </div>
+                              <div className="text-xs text-slate-400">
+                                {result.employee_department}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-sm text-slate-400">Unassigned</span>
+                          )}
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <span className={`px-3 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${getStatusColor(result.status)}`}>
+                            {result.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="md:hidden divide-y divide-slate-200">
+                {paginatedResults.map((result) => (
+                  <div
+                    key={result.id}
+                    onClick={() => handleRowClick(result)}
+                    className={`p-4 hover:bg-slate-50 transition-colors ${
+                      result.employee_id ? 'cursor-pointer' : ''
+                    }`}
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between">
+                        <div className="flex items-center">
+                          <Building className="w-4 h-4 text-slate-400 mr-2" />
+                          <div>
+                            <div className="text-sm font-medium text-slate-900">
+                              {result.building}
+                            </div>
+                            <div className="text-xs text-slate-500">
+                              Floor {result.floor} • Zone {result.zone}
+                            </div>
+                          </div>
+                        </div>
+                        <span className={`px-2 py-1 text-xs font-semibold rounded-full ${getStatusColor(result.status)}`}>
+                          {result.status}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3 text-sm">
+                        <div>
+                          <div className="text-xs text-slate-500 mb-1">Workstation</div>
+                          <div className="font-medium text-slate-900">{result.workstation_code}</div>
+                          {result.workstation_type && (
+                            <div className="text-xs text-slate-500">{result.workstation_type}</div>
+                          )}
+                        </div>
+                        <div>
+                          <div className="text-xs text-slate-500 mb-1">Room</div>
+                          <div className="text-slate-900">
+                            {result.room_number || '-'}
+                          </div>
+                          {result.room_type && (
+                            <div className="text-xs text-slate-500">{result.room_type}</div>
+                          )}
+                        </div>
+                      </div>
+
+                      {result.employee_name && (
+                        <div className="pt-2 border-t border-slate-100">
+                          <div className="text-xs text-slate-500 mb-1">Assigned Employee</div>
+                          <div className="text-sm font-medium text-slate-900">{result.employee_name}</div>
+                          <div className="text-xs text-slate-500">{result.employee_position}</div>
+                          <div className="text-xs text-slate-400">{result.employee_department}</div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {totalPages > 1 && (
+              <div className="flex flex-col sm:flex-row items-center justify-between bg-white rounded-lg shadow-sm px-6 py-4 gap-4">
+                <div className="text-sm text-slate-600">
+                  Showing {(currentPage - 1) * itemsPerPage + 1} - {Math.min(currentPage * itemsPerPage, results.length)} of {results.length} results
+                </div>
+                <div className="flex items-center space-x-2">
+                  <button
+                    onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                    disabled={currentPage === 1}
+                    className="flex items-center px-3 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                  >
+                    <ChevronLeft className="w-4 h-4 mr-1" />
+                    Previous
+                  </button>
+                  <span className="text-sm text-slate-600">
+                    Page {currentPage} of {totalPages}
+                  </span>
+                  <button
+                    onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                    disabled={currentPage === totalPages}
+                    className="flex items-center px-3 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                  >
+                    Next
+                    <ChevronRight className="w-4 h-4 ml-1" />
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      <footer className="bg-white border-t border-slate-200 mt-20">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <p className="text-center text-slate-500 text-sm">
+            DG Space - Workplace Management System
+          </p>
+        </div>
+      </footer>
+
+      {selectedEmployee && (
+        <EmployeeDetailsPanel
+          employeeId={selectedEmployee}
+          onClose={() => setSelectedEmployee(null)}
+        />
+      )}
+    </div>
+  );
+}

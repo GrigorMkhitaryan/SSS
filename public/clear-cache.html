@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Clear Browser Cache - DGSpace</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+        }
+        .container {
+            background: white;
+            border-radius: 12px;
+            padding: 40px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            margin-bottom: 10px;
+        }
+        .subtitle {
+            color: #666;
+            margin-bottom: 30px;
+        }
+        .status {
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            font-weight: 500;
+        }
+        .success {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+        .info {
+            background: #d1ecf1;
+            color: #0c5460;
+            border: 1px solid #bee5eb;
+        }
+        button {
+            background: #667eea;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            border-radius: 6px;
+            font-size: 16px;
+            cursor: pointer;
+            margin-right: 10px;
+            margin-bottom: 10px;
+            transition: background 0.3s;
+        }
+        button:hover {
+            background: #5568d3;
+        }
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+        .instructions {
+            background: #f8f9fa;
+            padding: 20px;
+            border-radius: 8px;
+            margin-top: 20px;
+        }
+        .instructions h3 {
+            margin-top: 0;
+            color: #333;
+        }
+        .instructions ol {
+            margin: 10px 0;
+            padding-left: 20px;
+        }
+        .instructions li {
+            margin: 8px 0;
+            color: #555;
+        }
+        code {
+            background: #e9ecef;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-family: 'Courier New', monospace;
+        }
+        #log {
+            background: #1e1e1e;
+            color: #00ff00;
+            padding: 15px;
+            border-radius: 6px;
+            font-family: 'Courier New', monospace;
+            font-size: 14px;
+            max-height: 300px;
+            overflow-y: auto;
+            margin-top: 20px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🧹 Clear Browser Cache</h1>
+        <p class="subtitle">DGSpace Workspace Management System</p>
+
+        <div id="status" class="status info">
+            Ready to clear browser caches and storage
+        </div>
+
+        <div style="margin-bottom: 20px;">
+            <button onclick="clearAllCaches()">Clear All Caches</button>
+            <button onclick="clearLocalStorage()">Clear Local Storage</button>
+            <button onclick="clearSessionStorage()">Clear Session Storage</button>
+            <button onclick="unregisterServiceWorkers()">Unregister Service Workers</button>
+            <button onclick="clearCookies()">Clear Cookies</button>
+        </div>
+
+        <button onclick="location.href='/'" style="background: #28a745;">Return to App</button>
+
+        <div id="log"></div>
+
+        <div class="instructions">
+            <h3>Manual Cache Clear Instructions</h3>
+            <ol>
+                <li><strong>Chrome/Edge:</strong> Press <code>Ctrl+Shift+Delete</code> (Windows) or <code>Cmd+Shift+Delete</code> (Mac)</li>
+                <li><strong>Firefox:</strong> Press <code>Ctrl+Shift+Delete</code> or go to Settings → Privacy & Security</li>
+                <li><strong>Safari:</strong> Go to Safari → Clear History → All History</li>
+                <li>Select "Cached images and files" and click "Clear data"</li>
+                <li>For hard refresh: <code>Ctrl+Shift+R</code> (Windows) or <code>Cmd+Shift+R</code> (Mac)</li>
+            </ol>
+        </div>
+    </div>
+
+    <script>
+        const log = (message, type = 'info') => {
+            const logDiv = document.getElementById('log');
+            const timestamp = new Date().toLocaleTimeString();
+            const color = type === 'success' ? '#00ff00' : type === 'error' ? '#ff5555' : '#00ffff';
+            logDiv.innerHTML += `<div style="color: ${color}">[${timestamp}] ${message}</div>`;
+            logDiv.scrollTop = logDiv.scrollHeight;
+        };
+
+        const updateStatus = (message, type = 'info') => {
+            const statusDiv = document.getElementById('status');
+            statusDiv.className = `status ${type}`;
+            statusDiv.textContent = message;
+        };
+
+        async function clearAllCaches() {
+            log('Starting comprehensive cache clear...', 'info');
+
+            let cleared = 0;
+
+            // Clear Cache API
+            if ('caches' in window) {
+                try {
+                    const cacheNames = await caches.keys();
+                    log(`Found ${cacheNames.length} cache(s)`, 'info');
+                    for (const cacheName of cacheNames) {
+                        await caches.delete(cacheName);
+                        log(`Deleted cache: ${cacheName}`, 'success');
+                        cleared++;
+                    }
+                } catch (e) {
+                    log(`Error clearing caches: ${e.message}`, 'error');
+                }
+            }
+
+            // Clear Storage
+            await clearLocalStorage();
+            await clearSessionStorage();
+
+            // Unregister service workers
+            await unregisterServiceWorkers();
+
+            // Clear cookies
+            clearCookies();
+
+            updateStatus(`✅ Cache cleared! Removed ${cleared} cache(s) and all storage`, 'success');
+            log('Cache clear complete!', 'success');
+        }
+
+        async function clearLocalStorage() {
+            try {
+                const count = localStorage.length;
+                localStorage.clear();
+                log(`Cleared ${count} localStorage item(s)`, 'success');
+                return count;
+            } catch (e) {
+                log(`Error clearing localStorage: ${e.message}`, 'error');
+                return 0;
+            }
+        }
+
+        async function clearSessionStorage() {
+            try {
+                const count = sessionStorage.length;
+                sessionStorage.clear();
+                log(`Cleared ${count} sessionStorage item(s)`, 'success');
+                return count;
+            } catch (e) {
+                log(`Error clearing sessionStorage: ${e.message}`, 'error');
+                return 0;
+            }
+        }
+
+        async function unregisterServiceWorkers() {
+            if ('serviceWorker' in navigator) {
+                try {
+                    const registrations = await navigator.serviceWorker.getRegistrations();
+                    log(`Found ${registrations.length} service worker(s)`, 'info');
+                    for (const registration of registrations) {
+                        await registration.unregister();
+                        log(`Unregistered service worker: ${registration.scope}`, 'success');
+                    }
+                    return registrations.length;
+                } catch (e) {
+                    log(`Error unregistering service workers: ${e.message}`, 'error');
+                    return 0;
+                }
+            } else {
+                log('Service workers not supported', 'info');
+                return 0;
+            }
+        }
+
+        function clearCookies() {
+            const cookies = document.cookie.split(";");
+            let count = 0;
+            for (let cookie of cookies) {
+                const eqPos = cookie.indexOf("=");
+                const name = eqPos > -1 ? cookie.substr(0, eqPos).trim() : cookie.trim();
+                document.cookie = name + "=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/";
+                count++;
+            }
+            log(`Cleared ${count} cookie(s)`, 'success');
+            return count;
+        }
+
+        // Auto-log on page load
+        window.addEventListener('load', () => {
+            log('Cache clearing utility loaded', 'success');
+            log('Click buttons above to clear specific caches', 'info');
+        });
+    </script>
+</body>
+</html>
